@@ -62,15 +62,64 @@ app.use(globalLimiter);
 app.use(banMiddleware);
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
-app.use(cors({
+
+const getCorsOrigins = () => {
+  if (!process.env.CORS_ORIGINS) {
+    return ['http://localhost:5173', 'http://localhost:5174'];
+  }
+  return process.env.CORS_ORIGINS.split(',').map(url => url.trim()).filter(Boolean);
+};
+
+const corsOptions = {
   origin: (origin, cb) => {
-    if (!origin || env.clientUrls.includes(origin)) return cb(null, true);
-    cb(new Error(`CORS: ${origin} not allowed`));
+    // Allow requests with no origin (mobile apps, curl, server-to-server)
+    if (!origin) {
+      return cb(null, true);
+    }
+
+    const allowedOrigins = getCorsOrigins();
+
+    // Check if allowed
+    if (allowedOrigins.includes(origin)) {
+      return cb(null, true);
+    }
+
+    // Allow localhost in development
+    if (process.env.NODE_ENV !== 'production' && /^http:\/\/localhost:\d+$/.test(origin)) {
+      return cb(null, true);
+    }
+
+    // Block and log
+    console.warn(`CORS blocked origin: ${origin}`);
+    cb(new Error(`CORS policy: ${origin} not allowed`));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Requested-With',
+    'Accept',
+    'Origin',
+  ],
+  exposedHeaders: ['Content-Range', 'X-Content-Range'],
+  maxAge: 86400, // 24 hours
+  preflightContinue: false,
+  optionsSuccessStatus: 204,
+};
+
+// Use CORS
+app.use(cors(corsOptions));
+
+// For debugging (optional)
+app.use((req, res, next) => {
+  console.log(`[CORS] Request from: ${req.headers.origin || 'No origin'}`);
+  next();
+});
+
+// ── Clerk session ─────────────────────────────────────────────────────────────
+app.use(clerkMiddleware());
+
 
 // ── Raw-body routes FIRST (before express.json) ───────────────────────────────
 app.use('/api/clerk',    clerkRoutes);
@@ -82,8 +131,6 @@ app.use(mongoSanitize());
 app.use(customSecurityMiddleware);
 app.use(env.isDev ? morgan('dev') : morgan('combined'));
 
-// ── Clerk session ─────────────────────────────────────────────────────────────
-app.use(clerkMiddleware());
 
 // ── Health ────────────────────────────────────────────────────────────────────
 app.get('/',       (_req, res) => res.json({ status: 'ok' }));
